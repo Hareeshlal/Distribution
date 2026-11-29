@@ -799,3 +799,75 @@ where not exists (
   select 1 from public.purchase_stock_batches b
   where b.purchase_item_id=r.purchase_item_id
 );
+
+
+-- Atomic stock adjustment: keep product quantity and FIFO batches in sync.
+-- Positive adjustments create a new batch at the product's current purchase cost.
+-- Negative adjustments consume the oldest available FIFO batches.
+create or replace function public.dms_adjust_stock(
+  p_product_id uuid,
+  p_change integer
+) returns void
+language plpgsql
+security definer
+set search_path=public
+as $$
+declare
+  v_product public.products%rowtype;
+  v_remaining integer;
+  v_take integer;
+  v_batch record;
+begin
+  if auth.uid() is null then raise exception 'Authentication required'; end if;
+  if p_change is null or p_change=0 then raise exception 'Enter a non-zero whole-unit adjustment'; end if;
+
+  select * into v_product
+  from public.products
+  where id=p_product_id
+  for update;
+  if not found then raise exception 'Product not found'; end if;
+  if v_product.stock_quantity+p_change<0 then
+    raise exception 'Stock adjustment cannot make inventory negative';
+  end if;
+
+  if p_change>0 then
+    insert into public.purchase_stock_batches(
+      product_id,received_quantity,remaining_quantity,unit_cost_with_gst,received_at
+    ) values (
+      p_product_id,p_change,p_change,coalesce(v_product.purchase_price,0),now()
+    );
+  else
+    v_remaining:=abs(p_change);
+    for v_batch in
+      select id,remaining_quantity
+      from public.purchase_stock_batches
+      where product_id=p_product_id and remaining_quantity>0
+      order by received_at,created_at,id
+      for update
+    loop
+      exit when v_remaining=0;
+      v_take:=least(v_remaining,v_batch.remaining_quantity);
+      update public.purchase_stock_batches
+      set remaining_quantity=remaining_quantity-v_take
+      where id=v_batch.id;
+      v_remaining:=v_remaining-v_take;
+    end loop;
+    if v_remaining>0 then
+      raise exception 'FIFO batches contain fewer units than product stock. Reconcile FIFO before adjusting stock';
+    end if;
+  end if;
+
+  update public.products
+  set stock_quantity=stock_quantity+p_change
+  where id=p_product_id;
+
+  insert into public.activity_logs(user_id,action,details)
+  values(auth.uid(),'stock_adjusted',jsonb_build_object(
+    'product_id',p_product_id,'change',p_change,
+    'unit_cost_with_gst',coalesce(v_product.purchase_price,0)
+  ));
+end;
+$$;
+
+revoke all on function public.dms_adjust_stock(uuid,integer) from public,anon;
+grant execute on function public.dms_adjust_stock(uuid,integer) to authenticated;
