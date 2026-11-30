@@ -389,6 +389,10 @@ window.addPurchaseRow=(seedProductId)=>{
  '<p class="muted">You can enter either price. Editing one updates the other using the selected GST rate.</p>';
  host.appendChild(row);
  const productSelect=$('buyProduct_'+i),gstSelect=$('buyGst_'+i),grossInput=$('buyGross_'+i),qtyInput=$('buyQty_'+i),costInput=$('buyCost_'+i);
+ // Explicitly ensure both purchase prices remain user-editable.
+ costInput.readOnly=false;costInput.disabled=false;costInput.removeAttribute('readonly');costInput.removeAttribute('disabled');
+ grossInput.readOnly=false;grossInput.disabled=false;grossInput.removeAttribute('readonly');grossInput.removeAttribute('disabled');
+ costInput.style.pointerEvents='auto';grossInput.style.pointerEvents='auto';
  if(seedProductId)productSelect.value=seedProductId;
  let priceEntryMode='without';
  const updateGrossFromNet=()=>{
