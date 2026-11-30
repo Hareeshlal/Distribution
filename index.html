@@ -351,10 +351,12 @@ function purchasePaymentFields(prefix){return '<div class="field"><label>Payment
 window.refreshPurchasePayment=prefix=>{
  let total=0;
  if(prefix==='buy'){
-   const count=Number(window._purchaseRowCount||0),rate=Number(val('buyGst')||0);
+   const count=Number(window._purchaseRowCount||0);
    for(let i=0;i<count;i++){
-     const q=Number($('buyQty_'+i)?.value||0),gross=Number($('buyGross_'+i)?.value||0);
-     if(q>0&&gross>=0)total+=q*gross;
+     if(!$('buyRow_'+i))continue;
+     const q=Number($('buyQty_'+i)?.value||0),base=Number($('buyCost_'+i)?.value||0),rate=Number($('buyGst_'+i)?.value||0);
+     const taxable=Number((q*base).toFixed(2)),tax=Number((taxable*rate/100).toFixed(2));
+     if(q>0&&base>=0)total+=taxable+tax;
    }
  }else{
    const qty=Number($(prefix==='buy'?'buyQty':'edBuyQty')?.value||0),
