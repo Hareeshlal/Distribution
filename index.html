@@ -303,9 +303,9 @@ window.editOrder=id=>{const o=db.orders.find(x=>x.id===id);if(!o)return;const li
 window.viewPurchaseDetails=id=>{
  const p=db.purchases.find(x=>x.id===id);if(!p)return;
  const supplier=db.suppliers.find(x=>x.id===p.supplier_id),lines=db.purchaseItems.filter(x=>x.purchase_id===id);
- const rate=Number(p.gst_enabled?p.gst_rate||0:0),paid=Number(p.amount_paid||0),total=Number(p.total_amount||0),due=Math.max(0,total-paid);
+ const headerRate=Number(p.gst_enabled?p.gst_rate||0:0),paid=Number(p.amount_paid||0),total=Number(p.total_amount||0),due=Math.max(0,total-paid);
  const rows=lines.map((it,n)=>{
-  const product=db.products.find(x=>x.id===it.product_id),qty=Number(it.quantity||0),base=Number(it.unit_cost||0),unit=base*(1+rate/100),line=qty*unit;
+  const product=db.products.find(x=>x.id===it.product_id),qty=Number(it.quantity||0),base=Number(it.unit_cost||0),rate=(Number(it.gst_rate||0)===0&&Number(it.gst_amount||0)===0&&headerRate>0)?headerRate:Number(it.gst_rate||0),unit=base*(1+rate/100),line=qty*unit;
   return '<tr><td>'+(n+1)+'</td><td>'+esc(product?.name||'Product')+'</td><td>'+qty+'</td><td>'+money(base)+'</td><td>'+rate.toFixed(2)+'%</td><td>'+money(unit)+'</td><td>'+money(line)+'</td></tr>';
  }).join('');
  const html='<div class="notice"><b>Purchase number:</b> '+esc(p.purchase_number||'—')+'</div>'+
