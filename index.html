@@ -397,20 +397,19 @@ window.openPurchase=()=>{
  '<div class="field"><label>Reference / bill number</label><input id="buyRef"></div>'+
  '<div class="field"><label>GST rate</label><select id="buyGst"><option value="0">0% / GST not applied</option><option value="5">5%</option><option value="12">12%</option><option value="18">18%</option><option value="28">28%</option></select></div>'+
  '<div id="buyProductRows"></div><button type="button" class="secondary" onclick="addPurchaseRow()">＋ Add product</button>'+
- '<div class="notice" id="buyPending">Purchase total: ₹0.00 | Pending amount: ₹0.00</div>'+
  purchasePaymentFields('buy')+
  '<p class="muted">One purchase number will contain all products. Payment entered here reduces this bill and supplier outstanding; do not record it again in Payments.</p>',
  async()=>{
-  const items=[],count=Number(window._purchaseRowCount||0),rate=Number(val('buyGst')||0);
+  const items=[],count=Number(window._purchaseRowCount||0),rate=Number(val('buyGst')||0);let estimated=0;
   for(let i=0;i<count;i++){
    const productId=$('buyProduct_'+i)?.value,q=Number($('buyQty_'+i)?.value),gross=Number($('buyGross_'+i)?.value),cost=Number($('buyCost_'+i)?.value);
    if(!$('buyRow_'+i))continue;
    if(!productId||q<=0||!Number.isInteger(q)||gross<0||!Number.isFinite(gross)||cost<0||!Number.isFinite(cost))throw Error('Check each product row: quantity must be a whole number and unit price must be valid.');
-   items.push({product_id:productId,quantity:q,unit_cost:Number(cost.toFixed(4))});
+   items.push({product_id:productId,quantity:q,unit_cost:Number(cost.toFixed(4))});estimated+=q*gross;
   }
   if(!items.length)throw Error('Add at least one product to this purchase.');
-  const estimated=items.reduce((sum,item,i)=>sum+item.quantity*Number($('buyGross_'+Array.from({length:count},(_,j)=>j).find(j=>$('buyRow_'+j)&&$('buyProduct_'+j)?.value===item.product_id) )?.value||0),0);
-  const pay=purchasePaymentData('buy',Number(estimated.toFixed(2)));
+  estimated=Number(estimated.toFixed(2));
+  const pay=purchasePaymentData('buy',estimated);
   const {data:purchaseId,error}=await supabase.rpc('dms_create_purchase',{
    p_supplier_id:val('buySupplier'),p_items:items,p_purchase_date:val('buyDate')||localBusinessDate(),
    p_reference_number:val('buyRef')||null,p_gst_enabled:rate>0,p_gst_rate:rate
