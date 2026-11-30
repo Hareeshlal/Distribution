@@ -333,9 +333,109 @@ window.openPurchaseReturn=()=>{
 };
 window.openSalesReturn=()=>{if(!db.orders.length)return alert('Create a sales invoice before recording a return.');const orderOptions=db.orders.map(o=>'<option value="'+o.id+'">'+esc(o.order_number)+' · '+esc(db.retailers.find(r=>r.id===o.retailer_id)?.name||'Retailer')+' · '+esc(o.order_date||'')+'</option>').join('');const body='<div class="field"><label>Original sales invoice</label><select id="retOrder">'+orderOptions+'</select></div><div class="field" style="margin-top:10px"><label>Product / invoice line</label><select id="retOrderItem"></select></div><div class="formgrid" style="margin-top:10px"><div class="field"><label>Return quantity (units)</label><input id="retQty" type="number" min="1" step="1"></div><div class="field"><label>Condition</label><select id="retCondition"><option>Good</option><option>Damaged</option><option>Expired</option></select></div></div><div class="field" style="margin-top:10px"><label>Return reason</label><select id="retReason"><option>Wrong product</option><option>Damaged in transit</option><option>Expired product</option><option>Retailer excess stock</option><option>Quality issue</option><option>Other</option></select></div><div class="field" style="margin-top:10px"><label>Remarks</label><textarea id="retRemarks" rows="2" placeholder="Optional details"></textarea></div><div class="notice" style="margin-top:10px">Good condition items return to stock. Damaged and expired items are recorded but not added to sellable inventory. Return value is credited to retailer balance.</div>';show('Record sales return',body,async()=>{const orderId=val('retOrder'),itemId=val('retOrderItem'),qty=Number(val('retQty')),condition=val('retCondition'),reason=val('retReason'),date=localBusinessDate();const item=db.orderItems.find(x=>x.id===itemId),sold=Number(item?.quantity||0),already=(db.returnItems||[]).filter(x=>x.order_item_id===itemId).reduce((n,x)=>n+Number(x.quantity||0),0),remaining=sold-already;if(!item||item.order_id!==orderId)throw Error('Select a product from the chosen invoice.');if(!Number.isInteger(qty)||qty<1||qty>remaining)throw Error('Return quantity must be between 1 and the remaining sold quantity ('+remaining+').');const {error}=await supabase.rpc('dms_create_sales_return',{p_order_id:orderId,p_items:[{order_item_id:itemId,quantity:qty}],p_reason:reason,p_condition:condition,p_remarks:val('retRemarks')||null,p_return_date:date});if(error)throw error;closeModal();await loadData();alert('Sales return recorded. Retailer credit and stock have been updated.')});const updateReturnItems=()=>{const orderId=val('retOrder'),items=db.orderItems.filter(x=>x.order_id===orderId).map(x=>{const sold=Number(x.quantity||0),returned=(db.returnItems||[]).filter(r=>r.order_item_id===x.id).reduce((n,r)=>n+Number(r.quantity||0),0),remaining=sold-returned,product=db.products.find(p=>p.id===x.product_id);return {x,remaining,product}}).filter(x=>x.remaining>0);$('retOrderItem').innerHTML=items.map(x=>'<option value="'+x.x.id+'">'+esc(x.product?.name||'Product')+' · remaining '+x.remaining+'</option>').join('')||'<option value="">No remaining returnable quantity</option>';$('retQty').max=items[0]?.remaining||0};$('retOrder').onchange=updateReturnItems;updateReturnItems()};
 function purchasePaymentFields(prefix){return '<div class="field"><label>Payment Status</label><select id="'+prefix+'PayStatus" onchange="refreshPurchasePayment(\''+prefix+'\')"><option value="Completed">Completed</option><option value="Partially paid">Partially paid</option><option value="Credit">Credit</option></select></div><div id="'+prefix+'PaidWrap" class="field hidden"><label>Amount paid (₹)</label><input id="'+prefix+'Paid" type="number" min="0" step="0.01" oninput="refreshPurchasePayment(\''+prefix+'\')"></div><div id="'+prefix+'Pending" class="notice">Pending amount: ₹0.00</div>'}
-window.refreshPurchasePayment=prefix=>{const status=$(prefix+'PayStatus')?.value,qty=Number($(prefix==='buy'?'buyQty':'edBuyQty')?.value||0),gross=Number($(prefix==='buy'?'buyCostWithGst':'edBuyCostWithGst')?.value||0),p=prefix==='edBuy'?db.purchases.find(x=>x.id===window._editingPurchaseId):null,total=(qty>0&&gross>0?qty*gross:Number(p?.total_amount||0)),wrap=$(prefix+'PaidWrap'),input=$(prefix+'Paid'),pending=$(prefix+'Pending');if(wrap)wrap.classList.toggle('hidden',status!=='Partially paid');let paid=status==='Completed'?total:status==='Credit'?0:Number(input?.value||0);if(status==='Completed'&&input)input.value=total.toFixed(2);if(status==='Credit'&&input)input.value='0';if(pending)pending.textContent='Pending amount: '+money(Math.max(0,total-paid));};
+window.refreshPurchasePayment=prefix=>{
+ let total=0;
+ if(prefix==='buy'){
+   const count=Number(window._purchaseRowCount||0),rate=Number(val('buyGst')||0);
+   for(let i=0;i<count;i++){
+     const q=Number($('buyQty_'+i)?.value||0),gross=Number($('buyGross_'+i)?.value||0);
+     if(q>0&&gross>=0)total+=q*gross;
+   }
+ }else{
+   const qty=Number($(prefix==='buy'?'buyQty':'edBuyQty')?.value||0),
+   gross=Number($(prefix==='buy'?'buyCostWithGst':'edBuyCostWithGst')?.value||0),
+   p=prefix==='edBuy'?db.purchases.find(x=>x.id===window._editingPurchaseId):null;
+   total=(qty>0&&gross>0?qty*gross:Number(p?.total_amount||0));
+ }
+ const status=$(prefix+'PayStatus')?.value,wrap=$(prefix+'PaidWrap'),input=$(prefix+'Paid'),pending=$(prefix+'Pending');
+ if(wrap)wrap.classList.toggle('hidden',status!=='Partially paid');
+ const paid=status==='Completed'?total:status==='Credit'?0:Number(input?.value||0);
+ if(status==='Completed'&&input)input.value=total.toFixed(2);
+ if(status==='Credit'&&input)input.value='0';
+ if(pending)pending.textContent='Purchase total: '+money(total)+' | Pending amount: '+money(Math.max(0,total-paid));
+};
 function purchasePaymentData(prefix,total){const status=val(prefix+'PayStatus'),raw=Number(val(prefix+'Paid')||0);if(!['Completed','Partially paid','Credit'].includes(status))throw Error('Select a payment status.');let paid=status==='Completed'?total:status==='Credit'?0:raw;if(status==='Partially paid'&&(paid<=0||paid>=total))throw Error('For partially paid, amount paid must be greater than zero and less than the purchase total.');if(paid<0||paid>total)throw Error('Amount paid cannot exceed purchase total.');return {payment_status:status,amount_paid:Number(paid.toFixed(2))};}
-window.openPurchase=()=>{if(!db.suppliers.length||!db.products.length)return alert('Add a supplier and product first.');const so=db.suppliers.map(s=>'<option value="'+s.id+'">'+esc(s.name)+'</option>').join(''),po=db.products.map(p=>'<option value="'+p.id+'">'+esc(p.name)+'</option>').join('');show('Record purchase / stock inward','<div class="field"><label>Supplier</label><select id="buySupplier">'+so+'</select></div><div class="field"><label>Product</label><select id="buyProduct">'+po+'</select></div>'+field('Quantity received (individual units)','buyQty','number')+'<div class="field"><label>Unit price with GST (₹)</label><input id="buyCostWithGst" type="number" step="0.01"></div>'+field('Unit price without GST (₹)','buyCost','number')+field('Reference / bill number','buyRef')+'<div class="field"><label>GST rate</label><select id="buyGst"><option value="0">0% / GST not applied</option><option value="5">5%</option><option value="12">12%</option><option value="18">18%</option><option value="28">28%</option></select></div>'+purchasePaymentFields('buy')+'<p class="muted">Payment entered here reduces this bill and supplier outstanding. Do not record the same amount again in Payments.</p>',async()=>{const q=Number(val('buyQty')),gross=Number(val('buyCostWithGst')),gstRate=Number(val('buyGst')),cost=Number(val('buyCost'));if(q<=0||!Number.isInteger(q)||gross<0||!Number.isFinite(gross)||cost<0||!Number.isFinite(cost))throw Error('Enter a whole number of units and a valid inclusive unit price.');const estimated=Number((q*gross).toFixed(2)),pay=purchasePaymentData('buy',estimated);const {data:purchaseId,error}=await supabase.rpc('dms_create_purchase',{p_supplier_id:val('buySupplier'),p_items:[{product_id:val('buyProduct'),quantity:q,unit_cost:cost}],p_purchase_date:localBusinessDate(),p_reference_number:val('buyRef')||null,p_gst_enabled:gstRate>0,p_gst_rate:gstRate});if(error)throw error;const {data:created,error:readError}=await supabase.from('purchases').select('total_amount').eq('id',purchaseId).single();if(readError)throw readError;const finalPay=purchasePaymentData('buy',Number(created.total_amount||estimated));const {error:payError}=await supabase.from('purchases').update({payment_status:finalPay.payment_status,amount_paid:finalPay.amount_paid}).eq('id',purchaseId);if(payError)throw payError;closeModal();await loadData()});const fill=()=>{const p=db.products.find(x=>x.id===val('buyProduct'));$('buyCost').value=p?Number(p.purchase_price||0):0;const rate=Number(val('buyGst')||0);$('buyCostWithGst').value=(Number($('buyCost').value||0)*(1+rate/100)).toFixed(2);};const preview=()=>{const gross=Number(val('buyCostWithGst')||0),rate=Number(val('buyGst')||0),base=rate?gross/(1+rate/100):gross;$('buyCost').value=base.toFixed(4);};$('buyProduct').onchange=()=>{fill();refreshPurchasePayment('buy')};$('buyCostWithGst').oninput=()=>{preview();refreshPurchasePayment('buy')};$('buyGst').onchange=()=>{preview();refreshPurchasePayment('buy')};$('buyQty').oninput=()=>{preview();refreshPurchasePayment('buy')};$('buyPayStatus').value='Credit';fill();$('buyCost').readOnly=true;refreshPurchasePayment('buy')};
+window._purchaseRowCount=0;
+window.addPurchaseRow=(seedProductId)=>{
+ const i=window._purchaseRowCount++,host=$('buyProductRows');
+ const opts=db.products.map(p=>'<option value="'+p.id+'">'+esc(p.name)+'</option>').join('');
+ const row=document.createElement('div');row.className='box';row.style.cssText='padding:12px;margin:10px 0;border:1px solid var(--line)';
+ row.id='buyRow_'+i;
+ row.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><strong>Product '+(i+1)+'</strong><button type="button" class="secondary" onclick="removePurchaseRow('+i+')">Remove</button></div>'+
+ '<div class="field"><label>Product</label><select id="buyProduct_'+i+'">'+opts+'</select></div>'+
+ '<div class="grid2">'+
+ '<div class="field"><label>Quantity (units)</label><input id="buyQty_'+i+'" type="number" min="1" step="1" value="1"></div>'+
+ '<div class="field"><label>Unit price with GST (₹)</label><input id="buyGross_'+i+'" type="number" min="0" step="0.01"></div></div>'+
+ '<div class="field"><label>Unit price without GST (₹)</label><input id="buyCost_'+i+'" type="number" readonly></div>';
+ host.appendChild(row);
+ const productSelect=$('buyProduct_'+i),grossInput=$('buyGross_'+i),qtyInput=$('buyQty_'+i),costInput=$('buyCost_'+i);
+ if(seedProductId)productSelect.value=seedProductId;
+ const fill=()=>{
+  const p=db.products.find(x=>x.id===productSelect.value),rate=Number(val('buyGst')||0);
+  const base=Number(p?.purchase_price||0);
+  costInput.value=base.toFixed(4);
+  grossInput.value=(base*(1+rate/100)).toFixed(2);
+  refreshPurchasePayment('buy');
+ };
+ const preview=()=>{
+  const gross=Number(grossInput.value||0),rate=Number(val('buyGst')||0),base=rate?gross/(1+rate/100):gross;
+  costInput.value=base.toFixed(4);refreshPurchasePayment('buy');
+ };
+ productSelect.onchange=fill;grossInput.oninput=preview;qtyInput.oninput=()=>refreshPurchasePayment('buy');
+ fill();refreshPurchasePayment('buy');
+};
+window.removePurchaseRow=i=>{
+ const row=$('buyRow_'+i);if(row)row.remove();
+ refreshPurchasePayment('buy');
+};
+window.openPurchase=()=>{
+ if(!db.suppliers.length||!db.products.length)return alert('Add a supplier and product first.');
+ const so=db.suppliers.map(s=>'<option value="'+s.id+'">'+esc(s.name)+'</option>').join('');
+ show('Record purchase / stock inward',
+ '<div class="field"><label>Supplier</label><select id="buySupplier">'+so+'</select></div>'+
+ '<div class="field"><label>Purchase date</label><input id="buyDate" type="date" value="'+localBusinessDate()+'"></div>'+
+ '<div class="field"><label>Reference / bill number</label><input id="buyRef"></div>'+
+ '<div class="field"><label>GST rate</label><select id="buyGst"><option value="0">0% / GST not applied</option><option value="5">5%</option><option value="12">12%</option><option value="18">18%</option><option value="28">28%</option></select></div>'+
+ '<div id="buyProductRows"></div><button type="button" class="secondary" onclick="addPurchaseRow()">＋ Add product</button>'+
+ '<div class="notice" id="buyPending">Purchase total: ₹0.00 | Pending amount: ₹0.00</div>'+
+ purchasePaymentFields('buy')+
+ '<p class="muted">One purchase number will contain all products. Payment entered here reduces this bill and supplier outstanding; do not record it again in Payments.</p>',
+ async()=>{
+  const items=[],count=Number(window._purchaseRowCount||0),rate=Number(val('buyGst')||0);
+  for(let i=0;i<count;i++){
+   const productId=$('buyProduct_'+i)?.value,q=Number($('buyQty_'+i)?.value),gross=Number($('buyGross_'+i)?.value),cost=Number($('buyCost_'+i)?.value);
+   if(!$('buyRow_'+i))continue;
+   if(!productId||q<=0||!Number.isInteger(q)||gross<0||!Number.isFinite(gross)||cost<0||!Number.isFinite(cost))throw Error('Check each product row: quantity must be a whole number and unit price must be valid.');
+   items.push({product_id:productId,quantity:q,unit_cost:Number(cost.toFixed(4))});
+  }
+  if(!items.length)throw Error('Add at least one product to this purchase.');
+  const estimated=items.reduce((sum,item,i)=>sum+item.quantity*Number($('buyGross_'+Array.from({length:count},(_,j)=>j).find(j=>$('buyRow_'+j)&&$('buyProduct_'+j)?.value===item.product_id) )?.value||0),0);
+  const pay=purchasePaymentData('buy',Number(estimated.toFixed(2)));
+  const {data:purchaseId,error}=await supabase.rpc('dms_create_purchase',{
+   p_supplier_id:val('buySupplier'),p_items:items,p_purchase_date:val('buyDate')||localBusinessDate(),
+   p_reference_number:val('buyRef')||null,p_gst_enabled:rate>0,p_gst_rate:rate
+  });
+  if(error)throw error;
+  const {data:created,error:readError}=await supabase.from('purchases').select('total_amount').eq('id',purchaseId).single();
+  if(readError)throw readError;
+  const finalPay=purchasePaymentData('buy',Number(created.total_amount||estimated));
+  const {error:payError}=await supabase.from('purchases').update({payment_status:finalPay.payment_status,amount_paid:finalPay.amount_paid}).eq('id',purchaseId);
+  if(payError)throw payError;
+  closeModal();await loadData();
+ });
+ window._purchaseRowCount=0;
+ $('buyGst').onchange=()=>{
+  for(let i=0;i<window._purchaseRowCount;i++){
+   const sel=$('buyProduct_'+i);if(!sel)continue;
+   const p=db.products.find(x=>x.id===sel.value),rate=Number(val('buyGst')||0),base=Number(p?.purchase_price||0);
+   $('buyCost_'+i).value=base.toFixed(4);$('buyGross_'+i).value=(base*(1+rate/100)).toFixed(2);
+  }
+  refreshPurchasePayment('buy');
+ };
+ $('buyPayStatus').value='Credit';
+ addPurchaseRow();
+ refreshPurchasePayment('buy');
+};
 window.openPayment=()=>{const opts='<option value="retailer">Retailer collection</option><option value="supplier">Supplier payment</option>';show('Record payment','<div class="field"><label>Payment type</label><select id="payType" onchange="refreshPayParty()">'+opts+'</select></div><div class="field"><label>Party</label><select id="payParty"></select></div>'+field('Amount (₹)','payAmount','number')+'<div class="field"><label>Payment mode</label><select id="payMode"><option>Cash</option><option>UPI</option><option>Bank transfer</option><option>Cheque</option></select></div>'+field('Reference','payRef'),async()=>{const type=val('payType'),amount=Number(val('payAmount'));if(amount<=0)throw Error('Enter a positive payment amount.');const args={p_party_type:type,p_amount:amount,p_payment_mode:val('payMode'),p_retailer_id:type==='retailer'?val('payParty'):null,p_supplier_id:type==='supplier'?val('payParty'):null,p_reference_number:val('payRef')||null,p_payment_date:localBusinessDate()};const txnId=newOfflineId();if(!navigator.onLine){await enqueueOfflinePayment(args,txnId);closeModal();render();alert('Payment saved on this phone. It will sync when internet returns.');return}let paymentResult=await supabase.rpc('dms_record_payment',{...args,p_client_transaction_id:txnId});if(paymentResult.error&&/function|schema cache|p_client_transaction_id/i.test(paymentResult.error.message||''))paymentResult=await supabase.rpc('dms_record_payment',args);const {error}=paymentResult;if(error){if(!navigator.onLine||/failed to fetch|network|timeout|connection/i.test(error.message||'')){await enqueueOfflinePayment(args,txnId);closeModal();render();alert('Connection lost. Payment saved on this phone and will sync when internet returns.');return}throw error}closeModal();await loadData()});window.refreshPayParty();};
 window.refreshPayParty=()=>{const el=$('payParty');if(!el)return;const list=val('payType')==='retailer'?db.retailers:db.suppliers;el.innerHTML=list.map(x=>'<option value="'+x.id+'">'+esc(x.name)+'</option>').join('')};
 function normalizeGSTIN(value){var v=String(value||'').trim().toUpperCase();if(v&&v.length!==15)throw new Error('GSTIN must contain 15 characters.');if(v&&!/^[A-Z0-9]+$/.test(v))throw new Error('GSTIN must use letters and numbers only.');return v||null;}
