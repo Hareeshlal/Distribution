@@ -371,6 +371,7 @@ window.refreshPurchasePayment=prefix=>{
 };
 function purchasePaymentData(prefix,total){const status=val(prefix+'PayStatus'),raw=Number(val(prefix+'Paid')||0);if(!['Completed','Partially paid','Credit'].includes(status))throw Error('Select a payment status.');let paid=status==='Completed'?total:status==='Credit'?0:raw;if(status==='Partially paid'&&(paid<=0||paid>=total))throw Error('For partially paid, amount paid must be greater than zero and less than the purchase total.');if(paid<0||paid>total)throw Error('Amount paid cannot exceed purchase total.');return {payment_status:status,amount_paid:Number(paid.toFixed(2))};}
 window._purchaseRowCount=0;
+window._purchaseRowCount=0;
 window.addPurchaseRow=(seedProductId)=>{
  const i=window._purchaseRowCount++,host=$('buyProductRows');
  const opts=db.products.map(p=>'<option value="'+p.id+'">'+esc(p.name)+'</option>').join('');
@@ -378,31 +379,27 @@ window.addPurchaseRow=(seedProductId)=>{
  row.id='buyRow_'+i;
  row.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><strong>Product '+(i+1)+'</strong><button type="button" class="secondary" onclick="removePurchaseRow('+i+')">Remove</button></div>'+
  '<div class="field"><label>Product</label><select id="buyProduct_'+i+'">'+opts+'</select></div>'+
- '<div class="grid2">'+
- '<div class="field"><label>Quantity (units)</label><input id="buyQty_'+i+'" type="number" min="1" step="1" value="1"></div>'+
+ '<div class="field"><label>GST rate for this product</label><select id="buyGst_'+i+'"><option value="0">0% / Exempt</option><option value="5">5%</option><option value="12">12%</option><option value="18">18%</option><option value="28">28%</option></select></div>'+
+ '<div class="grid2"><div class="field"><label>Quantity (units)</label><input id="buyQty_'+i+'" type="number" min="1" step="1" value="1"></div>'+
  '<div class="field"><label>Unit price with GST (₹)</label><input id="buyGross_'+i+'" type="number" min="0" step="0.01"></div></div>'+
  '<div class="field"><label>Unit price without GST (₹)</label><input id="buyCost_'+i+'" type="number" readonly></div>';
  host.appendChild(row);
- const productSelect=$('buyProduct_'+i),grossInput=$('buyGross_'+i),qtyInput=$('buyQty_'+i),costInput=$('buyCost_'+i);
+ const productSelect=$('buyProduct_'+i),gstSelect=$('buyGst_'+i),grossInput=$('buyGross_'+i),qtyInput=$('buyQty_'+i),costInput=$('buyCost_'+i);
  if(seedProductId)productSelect.value=seedProductId;
  const fill=()=>{
-  const p=db.products.find(x=>x.id===productSelect.value),rate=Number(val('buyGst')||0);
-  const base=Number(p?.purchase_price||0);
-  costInput.value=base.toFixed(4);
-  grossInput.value=(base*(1+rate/100)).toFixed(2);
-  refreshPurchasePayment('buy');
+  const p=db.products.find(x=>x.id===productSelect.value),rate=Number(gstSelect.value||0),base=Number(p?.purchase_price||0);
+  costInput.value=base.toFixed(4);grossInput.value=(base*(1+rate/100)).toFixed(2);refreshPurchasePayment('buy');
  };
  const preview=()=>{
-  const gross=Number(grossInput.value||0),rate=Number(val('buyGst')||0),base=rate?gross/(1+rate/100):gross;
+  const gross=Number(grossInput.value||0),rate=Number(gstSelect.value||0),base=rate?gross/(1+rate/100):gross;
   costInput.value=base.toFixed(4);refreshPurchasePayment('buy');
  };
- productSelect.onchange=fill;grossInput.oninput=preview;qtyInput.oninput=()=>refreshPurchasePayment('buy');
- fill();refreshPurchasePayment('buy');
+ productSelect.onchange=fill;
+ gstSelect.onchange=()=>{const base=Number(costInput.value||0);grossInput.value=(base*(1+Number(gstSelect.value||0)/100)).toFixed(2);refreshPurchasePayment('buy');};
+ grossInput.oninput=preview;qtyInput.oninput=()=>refreshPurchasePayment('buy');
+ fill();
 };
-window.removePurchaseRow=i=>{
- const row=$('buyRow_'+i);if(row)row.remove();
- refreshPurchasePayment('buy');
-};
+window.removePurchaseRow=i=>{const row=$('buyRow_'+i);if(row)row.remove();refreshPurchasePayment('buy');};
 window.openPurchase=()=>{
  if(!db.suppliers.length||!db.products.length)return alert('Add a supplier and product first.');
  const so=db.suppliers.map(s=>'<option value="'+s.id+'">'+esc(s.name)+'</option>').join('');
@@ -410,24 +407,25 @@ window.openPurchase=()=>{
  '<div class="field"><label>Supplier</label><select id="buySupplier">'+so+'</select></div>'+
  '<div class="field"><label>Purchase date</label><input id="buyDate" type="date" value="'+localBusinessDate()+'"></div>'+
  '<div class="field"><label>Reference / bill number</label><input id="buyRef"></div>'+
- '<div class="field"><label>GST rate</label><select id="buyGst"><option value="0">0% / GST not applied</option><option value="5">5%</option><option value="12">12%</option><option value="18">18%</option><option value="28">28%</option></select></div>'+
+ '<p class="muted">Choose the GST rate separately for each product below.</p>'+
  '<div id="buyProductRows"></div><button type="button" class="secondary" onclick="addPurchaseRow()">＋ Add product</button>'+
  purchasePaymentFields('buy')+
  '<p class="muted">One purchase number will contain all products. Payment entered here reduces this bill and supplier outstanding; do not record it again in Payments.</p>',
  async()=>{
-  const items=[],count=Number(window._purchaseRowCount||0),rate=Number(val('buyGst')||0);let estimated=0;
+  const items=[],count=Number(window._purchaseRowCount||0);let estimated=0;
   for(let i=0;i<count;i++){
-   const productId=$('buyProduct_'+i)?.value,q=Number($('buyQty_'+i)?.value),gross=Number($('buyGross_'+i)?.value),cost=Number($('buyCost_'+i)?.value);
    if(!$('buyRow_'+i))continue;
-   if(!productId||q<=0||!Number.isInteger(q)||gross<0||!Number.isFinite(gross)||cost<0||!Number.isFinite(cost))throw Error('Check each product row: quantity must be a whole number and unit price must be valid.');
-   items.push({product_id:productId,quantity:q,unit_cost:Number(cost.toFixed(4))});estimated+=q*gross;
+   const productId=$('buyProduct_'+i)?.value,q=Number($('buyQty_'+i)?.value),gross=Number($('buyGross_'+i)?.value),cost=Number($('buyCost_'+i)?.value),gstRate=Number($('buyGst_'+i)?.value||0);
+   if(!productId||q<=0||!Number.isInteger(q)||gross<0||!Number.isFinite(gross)||cost<0||!Number.isFinite(cost)||![0,5,12,18,28].includes(gstRate))throw Error('Check each product row: quantity, unit price and GST rate must be valid.');
+   const baseLine=Number((cost*q).toFixed(2)),gstAmount=Number((baseLine*gstRate/100).toFixed(2));
+   items.push({product_id:productId,quantity:q,unit_cost:Number(cost.toFixed(4)),gst_rate:gstRate,gst_amount:gstAmount});
+   estimated+=baseLine+gstAmount;
   }
   if(!items.length)throw Error('Add at least one product to this purchase.');
   estimated=Number(estimated.toFixed(2));
   const pay=purchasePaymentData('buy',estimated);
-  const {data:purchaseId,error}=await supabase.rpc('dms_create_purchase',{
-   p_supplier_id:val('buySupplier'),p_items:items,p_purchase_date:val('buyDate')||localBusinessDate(),
-   p_reference_number:val('buyRef')||null,p_gst_enabled:rate>0,p_gst_rate:rate
+  const {data:purchaseId,error}=await supabase.rpc('dms_create_purchase_multi_gst',{
+   p_supplier_id:val('buySupplier'),p_items:items,p_purchase_date:val('buyDate')||localBusinessDate(),p_reference_number:val('buyRef')||null
   });
   if(error)throw error;
   const {data:created,error:readError}=await supabase.from('purchases').select('total_amount').eq('id',purchaseId).single();
@@ -437,18 +435,7 @@ window.openPurchase=()=>{
   if(payError)throw payError;
   closeModal();await loadData();
  });
- window._purchaseRowCount=0;
- $('buyGst').onchange=()=>{
-  for(let i=0;i<window._purchaseRowCount;i++){
-   const sel=$('buyProduct_'+i);if(!sel)continue;
-   const p=db.products.find(x=>x.id===sel.value),rate=Number(val('buyGst')||0),base=Number(p?.purchase_price||0);
-   $('buyCost_'+i).value=base.toFixed(4);$('buyGross_'+i).value=(base*(1+rate/100)).toFixed(2);
-  }
-  refreshPurchasePayment('buy');
- };
- $('buyPayStatus').value='Credit';
- addPurchaseRow();
- refreshPurchasePayment('buy');
+ window._purchaseRowCount=0;$('buyPayStatus').value='Credit';addPurchaseRow();refreshPurchasePayment('buy');
 };
 window.openPayment=()=>{const opts='<option value="retailer">Retailer collection</option><option value="supplier">Supplier payment</option>';show('Record payment','<div class="field"><label>Payment type</label><select id="payType" onchange="refreshPayParty()">'+opts+'</select></div><div class="field"><label>Party</label><select id="payParty"></select></div>'+field('Amount (₹)','payAmount','number')+'<div class="field"><label>Payment mode</label><select id="payMode"><option>Cash</option><option>UPI</option><option>Bank transfer</option><option>Cheque</option></select></div>'+field('Reference','payRef'),async()=>{const type=val('payType'),amount=Number(val('payAmount'));if(amount<=0)throw Error('Enter a positive payment amount.');const args={p_party_type:type,p_amount:amount,p_payment_mode:val('payMode'),p_retailer_id:type==='retailer'?val('payParty'):null,p_supplier_id:type==='supplier'?val('payParty'):null,p_reference_number:val('payRef')||null,p_payment_date:localBusinessDate()};const txnId=newOfflineId();if(!navigator.onLine){await enqueueOfflinePayment(args,txnId);closeModal();render();alert('Payment saved on this phone. It will sync when internet returns.');return}let paymentResult=await supabase.rpc('dms_record_payment',{...args,p_client_transaction_id:txnId});if(paymentResult.error&&/function|schema cache|p_client_transaction_id/i.test(paymentResult.error.message||''))paymentResult=await supabase.rpc('dms_record_payment',args);const {error}=paymentResult;if(error){if(!navigator.onLine||/failed to fetch|network|timeout|connection/i.test(error.message||'')){await enqueueOfflinePayment(args,txnId);closeModal();render();alert('Connection lost. Payment saved on this phone and will sync when internet returns.');return}throw error}closeModal();await loadData()});window.refreshPayParty();};
 window.refreshPayParty=()=>{const el=$('payParty');if(!el)return;const list=val('payType')==='retailer'?db.retailers:db.suppliers;el.innerHTML=list.map(x=>'<option value="'+x.id+'">'+esc(x.name)+'</option>').join('')};
