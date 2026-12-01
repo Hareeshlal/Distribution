@@ -373,7 +373,7 @@ window.editOrder=id=>{
  show('Edit sales order','<div class="field"><label>Retailer</label><select id="edOrderRetailer">'+retailers+'</select></div>'+itemFields+field('Order date','edOrderDate','date')+paymentFields('edOrder')+'<p class="muted">GST is calculated per product from the purchase GST rate. Saving updates FIFO stock and allocations together.</p>',async()=>{
    const rows=[...document.querySelectorAll('#edOrderLines .ed-line')];if(!rows.length)throw Error('Add at least one product.');
    const items=rows.map(row=>{const pid=row.querySelector('.ed-product').value,quantity=Number(row.querySelector('.ed-qty').value),incl=Number(row.querySelector('.ed-rate').value),gstRate=Number(row.querySelector('.ed-gst').value);if(!pid||!Number.isInteger(quantity)||quantity<1||!Number.isFinite(incl)||incl<0)throw Error('Enter a valid product, whole-unit quantity and selling rate.');const unit=Number((gstRate?incl/(1+gstRate/100):incl).toFixed(2));return {product_id:pid,quantity,unit_price:unit,gst_rate:gstRate};});
-   const total=Number(items.reduce((n,x)=>n+x.x,0));const totalIncl=Number(rows.reduce((n,row)=>n+Number(row.querySelector('.ed-qty').value||0)*Number(row.querySelector('.ed-rate').value||0),0).toFixed(2));
+   const totalIncl=Number(rows.reduce((n,row)=>n+Number(row.querySelector('.ed-qty').value||0)*Number(row.querySelector('.ed-rate').value||0),0).toFixed(2));
    const pay=orderPaymentData('edOrder',totalIncl);
    const {error}=await supabase.rpc('dms_update_sales_order_multi_fifo',{p_order_id:id,p_retailer_id:val('edOrderRetailer'),p_items:items,p_order_date:val('edOrderDate'),p_payment_status:pay.payment_status,p_amount_paid:pay.amount_paid});if(error)throw error;
    closeModal();await loadData();
