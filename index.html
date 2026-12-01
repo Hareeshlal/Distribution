@@ -248,7 +248,7 @@ function renderManagerDashboard(){
  const orders=(db.orders||[]).filter(o=>inPeriod(o.order_date||o.created_at));
  const orderIds=new Set(orders.map(o=>o.id));
  const returns=(db.returns||[]).filter(x=>inPeriod(x.return_date||x.created_at));
- const sales=orders.reduce((n,o)=>n+Number(o.total_amount||0),0),returnTotal=returns.reduce((n,x)=>n+Number(x.total_amount||0),0),netSales=Math.max(0,sales-returnTotal);
+ const sales=orders.reduce((n,o)=>n+salesOrderGrossTotal(o),0),returnTotal=returns.reduce((n,x)=>n+Number(x.total_amount||0),0),netSales=Math.max(0,sales-returnTotal);
  const cost=orders.reduce((n,o)=>n+(db.orderItems||[]).filter(i=>i.order_id===o.id).reduce((a,i)=>a+Number(i.quantity||0)*Number(db.products.find(p=>p.id===i.product_id)?.purchase_price||0),0),0);
  const gross=netSales-cost,expenses=(db.expenses||[]).filter(x=>inPeriod(x.expense_date||x.created_at)).reduce((n,x)=>n+Number(x.amount||0),0),net=gross-expenses;
  const outstanding=(db.retailers||[]).reduce((n,r)=>n+Math.max(0,retailerDue(r.id)),0),payable=(db.suppliers||[]).reduce((n,r)=>n+Math.max(0,supplierDue(r.id)),0);
