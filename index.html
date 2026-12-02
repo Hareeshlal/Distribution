@@ -244,8 +244,9 @@ function renderOrderRows(){
 window.renderOrderRows=renderOrderRows;
 function renderManagerDashboard(selectedPeriod){
  const el=id=>$(id);if(!el('managerKpis'))return;
- const period=selectedPeriod||el('managerPeriod')?.value||'month';
- if(el('managerPeriod')&&selectedPeriod)el('managerPeriod').value=selectedPeriod;
+ const dropdownValue=el('managerPeriod')?.value||'month';
+ const period=typeof selectedPeriod==='string'&&['today','yesterday','week','month','all'].includes(selectedPeriod)?selectedPeriod:dropdownValue;
+ if(el('managerPeriod')&&el('managerPeriod').value!==period)el('managerPeriod').value=period;
  const istDateKey=value=>{
   const d=value instanceof Date?value:new Date(value);
   if(Number.isNaN(d.getTime()))return '';
