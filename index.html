@@ -298,7 +298,7 @@ function renderManagerDashboard(selectedPeriod){
 
 // Bind period selection inside this ES module; inline HTML handlers cannot access module-scoped functions.
 const managerPeriodSelect=$('managerPeriod');
-managerPeriodSelect?.addEventListener('change',event=>renderManagerDashboard(event.target.value));
+if(managerPeriodSelect){\n managerPeriodSelect.onchange=function(){renderManagerDashboard(this.value)};\n managerPeriodSelect.addEventListener('input',event=>renderManagerDashboard(event.target.value));\n}
 
 function render(){
  renderManagerDashboard();
