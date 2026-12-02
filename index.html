@@ -279,13 +279,31 @@ function renderManagerDashboard(selectedPeriod){
  const orderIds=new Set(orders.map(o=>o.id));
  const returns=(db.returns||[]).filter(x=>inPeriod(x.return_date||x.created_at));
  const sales=orders.reduce((n,o)=>n+salesOrderGrossTotal(o),0),returnTotal=returns.reduce((n,x)=>n+Number(x.total_amount||0),0),netSales=Math.max(0,sales-returnTotal);
- const cost=orders.reduce((n,o)=>n+(db.orderItems||[]).filter(i=>i.order_id===o.id).reduce((a,i)=>a+Number(i.quantity||0)*Number(db.products.find(p=>p.id===i.product_id)?.purchase_price||0),0),0);
- const gross=netSales-cost,storedSales=orders.reduce((n,o)=>n+Number(o.total_amount||0),0),salesGst=Math.max(0,sales-storedSales),grossProfitExGst=gross-salesGst,expenses=(db.expenses||[]).filter(x=>inPeriod(x.expense_date||x.created_at)).reduce((n,x)=>n+Number(x.amount||0),0),net=gross-expenses,netProfitExGst=grossProfitExGst-expenses;
+ const orderItems=(db.orderItems||[]);
+ const cost=orders.reduce((n,o)=>n+orderItems.filter(i=>i.order_id===o.id).reduce((a,i)=>a+Number(i.quantity||0)*Number(db.products.find(p=>p.id===i.product_id)?.purchase_price||0),0),0);
+ const costExGst=orders.reduce((n,o)=>n+orderItems.filter(i=>i.order_id===o.id).reduce((a,i)=>{
+  const product=db.products.find(p=>p.id===i.product_id),rate=purchaseGstRateForProduct(i.product_id),incl=Number(product?.purchase_price||0)*Number(i.quantity||0);
+  return a+(rate>0?incl/(1+rate/100):incl);
+ },0),0);
+ const orderTax=o=>orderItems.filter(i=>i.order_id===o.id).reduce((a,i)=>{
+  const base=Number(i.unit_price||0)*Number(i.quantity||0),rate=Number(i.gst_rate||0)||purchaseGstRateForProduct(i.product_id),saved=Number(i.gst_amount||0);
+  return a+(saved>0?saved:base*rate/100);
+ },0);
+ const salesGst=orders.reduce((n,o)=>n+orderTax(o),0);
+ const returnGst=returns.reduce((n,x)=>{
+  const original=orders.find(o=>o.id===x.order_id)||(db.orders||[]).find(o=>o.id===x.order_id);
+  if(!original)return n;
+  const originalGross=salesOrderGrossTotal(original),tax=orderTax(original);
+  return n+(originalGross>0?Number(x.total_amount||0)*tax/originalGross:0);
+ },0);
+ const netSalesGst=Math.max(0,salesGst-returnGst);
+ const gross=netSales-cost,grossProfitExGst=Math.max(0,netSales-netSalesGst)-costExGst;
+ const expenses=(db.expenses||[]).filter(x=>inPeriod(x.expense_date||x.created_at)).reduce((n,x)=>n+Number(x.amount||0),0),net=gross-expenses,netProfitExGst=grossProfitExGst-expenses;
  const outstanding=(db.retailers||[]).reduce((n,r)=>n+Math.max(0,retailerDue(r.id)),0),payable=(db.suppliers||[]).reduce((n,r)=>n+Math.max(0,supplierDue(r.id)),0);
  const collect=(db.payments||[]).filter(p=>p.party_type==='retailer'&&inPeriod(p.payment_date||p.created_at)).reduce((n,p)=>n+Number(p.amount||0),0)+orders.reduce((n,o)=>n+Number(o.amount_paid||0),0);
  const purchasePaid=orders.length?0:0;
  el('managerKpis').innerHTML=[['Net sales',money(netSales)],['Gross profit incl. GST (est.)',money(gross)],['Profit excl. GST (est.)',money(grossProfitExGst)],['Net profit excl. GST (est.)',money(netProfitExGst)],['Retailer credit',money(outstanding)],['Supplier payable',money(payable)],['Collections',money(collect)]].map(x=>'<div class="card"><div class="label">'+x[0]+'</div><div class="metric">'+x[1]+'</div></div>').join('');
- el('managerProfitLoss').innerHTML='<div class="report-line"><span>Sales</span><b>'+money(sales)+'</b></div><div class="report-line"><span>Sales returns</span><b>− '+money(returnTotal)+'</b></div><div class="report-line"><span>Net sales</span><b>'+money(netSales)+'</b></div><div class="report-line"><span>Estimated product cost</span><b>− '+money(cost)+'</b></div><div class="report-line"><span>Gross profit incl. GST (estimate)</span><b>'+money(gross)+'</b></div><div class="report-line"><span>GST included in sales (estimate)</span><b>− '+money(salesGst)+'</b></div><div class="report-line"><span>Profit excl. GST (estimate)</span><b>'+money(grossProfitExGst)+'</b></div><div class="report-line"><span>Expenses</span><b>− '+money(expenses)+'</b></div><div class="report-line"><span>Net profit excl. GST (estimate)</span><b>'+money(netProfitExGst)+'</b></div>';
+ el('managerProfitLoss').innerHTML='<div class="report-line"><span>Sales (incl. GST)</span><b>'+money(sales)+'</b></div><div class="report-line"><span>Sales returns (incl. GST)</span><b>− '+money(returnTotal)+'</b></div><div class="report-line"><span>Net sales (incl. GST)</span><b>'+money(netSales)+'</b></div><div class="report-line"><span>Gross profit incl. GST (estimate)</span><b>'+money(gross)+'</b></div><div class="report-line"><span>GST on net sales (estimate)</span><b>− '+money(netSalesGst)+'</b></div><div class="report-line"><span>Net sales excl. GST (estimate)</span><b>'+money(Math.max(0,netSales-netSalesGst))+'</b></div><div class="report-line"><span>Estimated product cost excl. GST</span><b>− '+money(costExGst)+'</b></div><div class="report-line"><span>Profit excl. GST (estimate)</span><b>'+money(grossProfitExGst)+'</b></div><div class="report-line"><span>Expenses</span><b>− '+money(expenses)+'</b></div><div class="report-line"><span>Net profit excl. GST (estimate)</span><b>'+money(netProfitExGst)+'</b></div>';
  el('managerCredit').innerHTML='<div class="report-line"><span>Retailer outstanding</span><b>'+money(outstanding)+'</b></div><div class="report-line"><span>Supplier payable</span><b>'+money(payable)+'</b></div><div class="report-line"><span>Retailers with balance</span><b>'+(db.retailers||[]).filter(r=>retailerDue(r.id)>0).length+'</b></div><div class="report-line"><span>Suppliers with balance</span><b>'+(db.suppliers||[]).filter(r=>supplierDue(r.id)>0).length+'</b></div>';
  const map=new Map();for(const o of orders){const r=db.retailers.find(x=>x.id===o.retailer_id),route=String(r?.route||'Unassigned').trim()||'Unassigned';if(!map.has(route))map.set(route,{sales:0,profit:0,retailers:new Set(),orders:[],returns:0,outstanding:0});const x=map.get(route);x.sales+=Number(o.total_amount||0);x.retailers.add(o.retailer_id);x.orders.push(o);x.profit+=Number(o.total_amount||0)-(db.orderItems||[]).filter(i=>i.order_id===o.id).reduce((a,i)=>a+Number(i.quantity||0)*Number(db.products.find(p=>p.id===i.product_id)?.purchase_price||0),0)}
  for(const rt of returns){const route=String(db.retailers.find(r=>r.id===rt.retailer_id)?.route||'Unassigned').trim()||'Unassigned';if(!map.has(route))map.set(route,{sales:0,profit:0,retailers:new Set(),orders:[],returns:0,outstanding:0});map.get(route).returns+=Number(rt.total_amount||0)}
