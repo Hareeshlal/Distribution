@@ -242,7 +242,10 @@ function renderOrderRows(){
  $('orderRows').innerHTML=rows.map(o=>'<tr><td>'+esc(o.order_number)+'</td><td>'+esc(orderCreatorName(o))+'</td><td>'+esc(db.retailers.find(r=>r.id===o.retailer_id)?.name||'—')+'</td><td>'+esc(o.order_date)+'</td><td>'+money(salesOrderGrossTotal(o))+'</td><td>'+badge(o.payment_status||o.status)+(o.offline_pending?'<div class="muted">Pending sync</div>':'')+' <span class="muted" style="margin-left:8px;font-size:12px;white-space:nowrap">Due: '+money(Math.max(0,salesOrderGrossTotal(o)-Number(o.amount_paid??((o.status==='Paid')?salesOrderGrossTotal(o):0))))+'</span></td><td>'+(o.offline_pending?'<span class="muted">Saved offline</span>':'<button class="secondary" onclick="previewOrder(&quot;'+o.id+'&quot;)">Preview</button> <button class="secondary" onclick="editOrder(&quot;'+o.id+'&quot;)">Edit</button> <button class="danger" onclick="deleteOrder(&quot;'+o.id+'&quot;)">Delete</button>')+'</td></tr>').join('')||'<tr><td colspan="7" class="empty">No sales orders match these filters.</td></tr>';
 }
 window.renderOrderRows=renderOrderRows;
+let managerProductProfitContext=null;
 function renderManagerProductProfit(managerOrders,managerOrderItems,managerItemCost,managerInPeriod,managerDateKey){
+ if(arguments.length>=5){managerProductProfitContext={managerOrders,managerOrderItems,managerItemCost,managerInPeriod,managerDateKey};}
+ else if(managerProductProfitContext){({managerOrders,managerOrderItems,managerItemCost,managerInPeriod,managerDateKey}=managerProductProfitContext);}
  const productBody=$('managerProductProfitRows'),routeBody=$('managerProductRouteRows');if(!productBody||!routeBody)return;
  const periodOrders=managerOrders||[],items=managerOrderItems||db.orderItems||[],costFn=managerItemCost||((i)=>({excl:Number(i.quantity||0)*Number(db.products.find(p=>p.id===i.product_id)?.purchase_price||0)})),dateCheck=managerInPeriod||(()=>true),dateKey=managerDateKey||((v)=>String(v||'').slice(0,10));
  const orderLookup=new Map((db.orders||[]).map(o=>[o.id,o])),retailerLookup=new Map((db.retailers||[]).map(r=>[r.id,r]));
