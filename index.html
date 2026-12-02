@@ -244,9 +244,14 @@ function renderOrderRows(){
 window.renderOrderRows=renderOrderRows;
 function renderManagerDashboard(){
  const el=id=>$(id);if(!el('managerKpis'))return;
- const period=el('managerPeriod')?.value||'month',now=new Date(),today=new Date(now.getFullYear(),now.getMonth(),now.getDate());
- const start=period==='today'?today:period==='week'?new Date(today.getFullYear(),today.getMonth(),today.getDate()-((today.getDay()+6)%7)):period==='month'?new Date(today.getFullYear(),today.getMonth(),1):null;
- const inPeriod=d=>{const v=String(d||'').slice(0,10);if(!v)return false;const date=new Date(v+'T00:00:00');return date<=today&&(!start||date>=start)};
+ const period=el('managerPeriod')?.value||'month',now=new Date();
+ const istDateKey=value=>{const d=value instanceof Date?value:new Date(value);if(Number.isNaN(d.getTime()))return '';const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(d);const p={};parts.forEach(x=>{p[x.type]=x.value});return p.year+'-'+p.month+'-'+p.day};
+ const todayKey=istDateKey(now),todayUTC=new Date(todayKey+'T00:00:00Z');
+ const weekStartUTC=new Date(todayUTC);weekStartUTC.setUTCDate(weekStartUTC.getUTCDate()-((weekStartUTC.getUTCDay()+6)%7));
+ const monthStartKey=todayKey.slice(0,7)+'-01';
+ const startKey=period==='today'?todayKey:period==='week'?weekStartUTC.toISOString().slice(0,10):period==='month'?monthStartKey:'';
+ const recordDateKey=value=>{const raw=String(value||'').trim();if(!raw)return '';if(/^\\d{4}-\\d{2}-\\d{2}$/.test(raw))return raw;const d=new Date(raw);return Number.isNaN(d.getTime())?'':istDateKey(d)};
+ const inPeriod=value=>{const key=recordDateKey(value);return !!key&&key<=todayKey&&(!startKey||key>=startKey)};
  const orders=(db.orders||[]).filter(o=>inPeriod(o.order_date||o.created_at));
  const orderIds=new Set(orders.map(o=>o.id));
  const returns=(db.returns||[]).filter(x=>inPeriod(x.return_date||x.created_at));
