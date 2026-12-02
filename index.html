@@ -385,22 +385,29 @@ window.renderExpenses=()=>{
 };
 window.openExpense=()=>{
  if(expensesTableMissing)return alert('Please run expenses-module-migration.sql in Supabase SQL Editor first, then refresh the app.');
- const categories=['Rent','EMI','Food allowance','Petrol','Daily wages','Other'];
+ const categories=['Rent','EMI','Food allowance','Petrol','Daily wages','Salary','Other'];
  const date=localBusinessDate();
- const body='<div class="formgrid"><div class="field"><label>Expense date</label><input id="expenseDate" type="date" value="'+date+'" required></div><div class="field"><label>Category</label><select id="expenseCategory" onchange="toggleExpenseRemarks()">'+categories.map(x=>'<option>'+x+'</option>').join('')+'</select></div>'+field('Amount (₹)','expenseAmount','number')+'</div><div class="field" style="margin-top:12px"><label id="expenseRemarksLabel">Remarks (optional)</label><textarea id="expenseRemarks" rows="3" style="border:1px solid var(--line);border-radius:8px;padding:10px;width:100%" placeholder="Add details if needed"></textarea></div>';
+ const agentOptions=Object.entries(AGENT_DIRECTORY).filter(([id])=>id!==AUDIT_OWNER_ID).map(([id,a])=>'<option value="'+id+'">'+esc(a.name)+'</option>').join('');
+ const body='<div class="formgrid"><div class="field"><label>Expense date</label><input id="expenseDate" type="date" value="'+date+'" required></div><div class="field"><label>Category</label><select id="expenseCategory" onchange="toggleExpenseRemarks()">'+categories.map(x=>'<option>'+x+'</option>').join('')+'</select></div>'+field('Amount (₹)','expenseAmount','number')+'<div class="field hidden" id="expenseSalaryAgentField"><label>Agent receiving salary</label><select id="expenseSalaryAgent"><option value="">Select agent</option>'+agentOptions+'</select></div></div><div class="field" style="margin-top:12px"><label id="expenseRemarksLabel">Remarks (optional)</label><textarea id="expenseRemarks" rows="3" style="border:1px solid var(--line);border-radius:8px;padding:10px;width:100%" placeholder="Add details if needed"></textarea></div>';
  show('Add business expense',body,async()=>{
-  const category=val('expenseCategory'),amount=Number(val('expenseAmount')),remarks=val('expenseRemarks').trim(),date=val('expenseDate');
+  const category=val('expenseCategory'),amount=Number(val('expenseAmount')),userRemarks=val('expenseRemarks').trim(),date=val('expenseDate'),agentId=val('expenseSalaryAgent'),agent=AGENT_DIRECTORY[agentId];
   if(!date)throw Error('Select the expense date.');
   if(!Number.isFinite(amount)||amount<=0)throw Error('Enter a valid expense amount greater than zero.');
-  if(category==='Other'&&!remarks)throw Error('Please enter remarks for the Other category.');
+  if(category==='Other'&&!userRemarks)throw Error('Please enter remarks for the Other category.');
+  if(category==='Salary'&&!agent)throw Error('Select the agent receiving the salary.');
+  const remarks=category==='Salary'?'Salary agent: '+agent.name+' ('+agent.agentId+')'+(userRemarks?' — '+userRemarks:''):userRemarks;
   if(!navigator.onLine)throw Error('Expense entry requires an internet connection. Please reconnect and try again.');
   const {error}=await supabase.from('expenses').insert({expense_date:date,category,amount:Number(amount.toFixed(2)),remarks:remarks||null,created_by:currentUser.id});
-  if(error)throw error;await log('expense_created',{category,amount,date,remarks});closeModal();await loadData();
+  if(error)throw error;await log('expense_created',{category,amount,date,remarks,agent_id:category==='Salary'?agentId:null});closeModal();await loadData();
  });
- window.toggleExpenseRemarks=()=>{const other=val('expenseCategory')==='Other';$('expenseRemarksLabel').textContent=other?'Remarks (required for Other)':'Remarks (optional)';$('expenseRemarks').placeholder=other?'Describe this expense':'Add details if needed'};
+ window.toggleExpenseRemarks=()=>{
+  const category=val('expenseCategory'),other=category==='Other',salary=category==='Salary';
+  $('expenseSalaryAgentField').classList.toggle('hidden',!salary);
+  $('expenseRemarksLabel').textContent=other?'Remarks (required for Other)':salary?'Remarks (optional — e.g. salary month)':'Remarks (optional)';
+  $('expenseRemarks').placeholder=other?'Describe this expense':salary?'Add salary month or details':'Add details if needed';
+ };
  window.toggleExpenseRemarks();
 };
-
 function fifoUnitPrice(productId){const batch=sortBatchesByPurchaseDate((db.batches||[]).filter(b=>b.product_id===productId&&Number(b.remaining_quantity)>0))[0];return batch?Number(batch.unit_cost_with_gst||0):Number(db.products.find(p=>p.id===productId)?.purchase_price||0)}
 function productSearchKey(value){return String(value??'').toLowerCase().trim().split('').filter(ch=>{const c=ch.charCodeAt(0);return(c>=48&&c<=57)||(c>=97&&c<=122)}).join('')}
 function renderProducts(){
