@@ -164,7 +164,7 @@ create or replace function public.dms_record_sales_order_payment(
 ) returns uuid
 language plpgsql security definer set search_path=public
 as $
-declare v_order public.sales_orders%rowtype; v_payment_id uuid;
+  declare v_order public.sales_orders%rowtype; v_payment_id uuid;
 begin
   if auth.uid() is null then raise exception 'Authentication required'; end if;
   if p_amount is null or p_amount<=0 then raise exception 'Payment amount must be positive'; end if;
