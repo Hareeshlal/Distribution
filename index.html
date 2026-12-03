@@ -468,13 +468,13 @@ window.addEditOrderLine=line=>{
  gst.value=String(gRate);
  const prod=db.products.find(p=>p.id===product.value);
  rate.value=(line?Number(line.unit_price||0)*(1+gRate/100):Number(prod?.selling_price||0)).toFixed(2);
- const recalc=()=>{const q=Number(qty.value||0),r=Number(rate.value||0),g=Number(gst.value||0);row.querySelector('.ed-line-total').textContent='Line total incl. GST: '+money(q*r);editOrderRecalc();};
+ const recalc=()=>{const q=Number(qty.value||0),r=Number(rate.value||0),g=Number(gst.value||0),unit=g?Math.round((r/(1+g/100)+Number.EPSILON)*100)/100:r,taxable=Math.round((unit*q+Number.EPSILON)*100)/100,gstAmount=Math.round((taxable*g/100+Number.EPSILON)*100)/100;row.querySelector('.ed-line-total').textContent='Line total incl. GST: '+money(taxable+gstAmount);editOrderRecalc();};
  product.onchange=()=>{const p=db.products.find(x=>x.id===product.value),g=purchaseGstRateForProduct(product.value);gst.value=String(g);rate.value=Number(p?.selling_price||0).toFixed(2);recalc();};
  qty.oninput=recalc;rate.oninput=recalc;gst.onchange=recalc;
  row.querySelector('.ed-remove').onclick=()=>{row.remove();editOrderRecalc();};
  recalc();
 };
-window.editOrderRecalc=()=>{const rows=[...document.querySelectorAll('#edOrderLines .ed-line')],total=rows.reduce((n,r)=>n+Number(r.querySelector('.ed-qty').value||0)*Number(r.querySelector('.ed-rate').value||0),0);const summary=$('edOrderTotalSummary');if(summary)summary.textContent='Estimated invoice total (incl. GST): '+money(total);refreshPaymentFields('edOrder');};
+window.editOrderRecalc=()=>{const rows=[...document.querySelectorAll('#edOrderLines .ed-line')],total=rows.reduce((n,row)=>{const q=Number(row.querySelector('.ed-qty').value||0),incl=Number(row.querySelector('.ed-rate').value||0),g=Number(row.querySelector('.ed-gst').value||0),unit=g?Math.round((incl/(1+g/100)+Number.EPSILON)*100)/100:incl,taxable=Math.round((unit*q+Number.EPSILON)*100)/100,gstAmount=Math.round((taxable*g/100+Number.EPSILON)*100)/100;return n+taxable+gstAmount;},0);const rounded=Math.round((total+Number.EPSILON)*100)/100,summary=$('edOrderTotalSummary');if(summary)summary.textContent='Estimated invoice total (incl. GST): '+money(rounded);refreshPaymentFields('edOrder');};
 window.editOrder=id=>{
  const o=db.orders.find(x=>x.id===id);if(!o)return;
  const lines=db.orderItems.filter(x=>x.order_id===id),retailers=db.retailers.map(r=>'<option value="'+r.id+'">'+esc(r.name)+'</option>').join('');
@@ -482,7 +482,7 @@ window.editOrder=id=>{
  show('Edit sales order','<div class="field"><label>Retailer</label><select id="edOrderRetailer">'+retailers+'</select></div>'+itemFields+field('Order date','edOrderDate','date')+paymentFields('edOrder')+'<p class="muted">GST is calculated per product from the purchase GST rate. Saving updates FIFO stock and allocations together.</p>',async()=>{
    const rows=[...document.querySelectorAll('#edOrderLines .ed-line')];if(!rows.length)throw Error('Add at least one product.');
    const items=rows.map(row=>{const pid=row.querySelector('.ed-product').value,quantity=Number(row.querySelector('.ed-qty').value),incl=Number(row.querySelector('.ed-rate').value),gstRate=Number(row.querySelector('.ed-gst').value);if(!pid||!Number.isInteger(quantity)||quantity<1||!Number.isFinite(incl)||incl<0)throw Error('Enter a valid product, whole-unit quantity and selling rate.');const unit=Number((gstRate?incl/(1+gstRate/100):incl).toFixed(2));return {product_id:pid,quantity,unit_price:unit,gst_rate:gstRate};});
-   const totalIncl=Number(rows.reduce((n,row)=>n+Number(row.querySelector('.ed-qty').value||0)*Number(row.querySelector('.ed-rate').value||0),0).toFixed(2));
+   const totalIncl=Number(items.reduce((n,item)=>{const taxable=Math.round((item.unit_price*item.quantity+Number.EPSILON)*100)/100,gstAmount=Math.round((taxable*item.gst_rate/100+Number.EPSILON)*100)/100;return n+taxable+gstAmount;},0).toFixed(2));
    const pay=orderPaymentData('edOrder',totalIncl);
    const {error}=await supabase.rpc('dms_update_sales_order_multi_fifo',{p_order_id:id,p_retailer_id:val('edOrderRetailer'),p_items:items,p_order_date:val('edOrderDate'),p_payment_status:pay.payment_status,p_amount_paid:pay.amount_paid});if(error)throw error;await log('sales_order_updated',{id,before:{order:o,items:lines},after:{retailer_id:val('edOrderRetailer'),order_date:val('edOrderDate'),payment_status:pay.payment_status,amount_paid:pay.amount_paid,items}});
    closeModal();await loadData();
