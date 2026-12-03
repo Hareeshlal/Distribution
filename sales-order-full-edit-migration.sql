@@ -175,7 +175,9 @@ begin
     raise exception 'Payment amount exceeds the amount recorded as paid on this order.';
   end if;
   if exists(select 1 from public.payments where sales_order_id=p_order_id) then
-    raise exception 'A payment transaction is already linked to this order. Use the order edit payment flow for additional payments.';
+    select id into v_payment_id from public.payments where sales_order_id=p_order_id and round(amount,2)=round(p_amount,2) order by created_at limit 1;
+    if v_payment_id is not null then return v_payment_id; end if;
+    raise exception 'A different payment transaction is already linked to this order.';
   end if;
   insert into public.payments(payment_number,party_type,retailer_id,sales_order_id,amount,payment_mode,reference_number,payment_date,created_by)
   values('PAY-'||to_char(clock_timestamp(),'YYYYMMDD-HH24MISSMS'),'retailer',v_order.retailer_id,p_order_id,p_amount,p_payment_mode,p_reference_number,coalesce(p_payment_date,current_date),auth.uid())
