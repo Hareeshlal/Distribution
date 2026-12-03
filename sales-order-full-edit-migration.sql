@@ -184,7 +184,7 @@ begin
   returning id into v_payment_id;
   return v_payment_id;
 end;
-$;
+$$;
 
 revoke all on function public.dms_update_sales_order_multi_fifo(uuid,uuid,jsonb,date,text,numeric,date,text,text) from public,anon;
 grant execute on function public.dms_update_sales_order_multi_fifo(uuid,uuid,jsonb,date,text,numeric,date,text,text) to authenticated;
