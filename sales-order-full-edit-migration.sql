@@ -9,7 +9,10 @@ create or replace function public.dms_update_sales_order_multi_fifo(
   p_items jsonb,
   p_order_date date,
   p_payment_status text,
-  p_amount_paid numeric
+  p_amount_paid numeric,
+  p_payment_date date default current_date,
+  p_payment_mode text default 'Cash',
+  p_reference_number text default null
 ) returns void
 language plpgsql security definer set search_path=public
 as $$
@@ -33,6 +36,7 @@ declare
   v_take integer;
   v_batch record;
   v_gst_enabled boolean:=false;
+  v_new_payment numeric(12,2):=0;
 begin
   if auth.uid() is null then raise exception 'Authentication required'; end if;
   if p_payment_status not in ('Completed','Partially paid','Credit') then raise exception 'Invalid payment status'; end if;
@@ -65,6 +69,14 @@ begin
   if p_payment_status='Credit' and round(p_amount_paid,2)<>0 then raise exception 'Credit order cannot have amount paid'; end if;
   if p_payment_status='Partially paid' and (p_amount_paid<=0 or p_amount_paid>=v_total) then raise exception 'Partial payment must be greater than zero and less than total'; end if;
   if p_amount_paid>v_total then raise exception 'Amount paid cannot exceed invoice total'; end if;
+  if round(p_amount_paid,2)<round(coalesce(v_order.amount_paid,0),2) then
+    raise exception 'Previously recorded payments cannot be reduced. Record a refund or reversal separately.';
+  end if;
+  if round(v_total,2)<round(coalesce(v_order.amount_paid,0),2) then
+    raise exception 'Invoice total cannot be reduced below payments already received.';
+  end if;
+  if p_payment_mode not in ('Cash','UPI','Bank transfer','Cheque') then raise exception 'Invalid payment mode'; end if;
+  v_new_payment:=round(p_amount_paid,2)-round(coalesce(v_order.amount_paid,0),2);
 
   -- Restore each original line and its exact batch allocations.
   for v_old in select id,product_id,quantity from public.sales_order_items where order_id=p_order_id for update loop
@@ -131,6 +143,11 @@ begin
     gst_rate=0,total_amount=v_total
   where id=p_order_id;
 
+  if v_new_payment>0 then
+    insert into public.payments(payment_number,party_type,retailer_id,sales_order_id,amount,payment_mode,reference_number,payment_date,created_by)
+    values('PAY-'||to_char(clock_timestamp(),'YYYYMMDD-HH24MISSMS'),'retailer',p_retailer_id,p_order_id,v_new_payment,p_payment_mode,p_reference_number,coalesce(p_payment_date,current_date),auth.uid());
+  end if;
+
   insert into public.activity_logs(user_id,action,details)
   values(auth.uid(),'sales_order_updated',jsonb_build_object(
     'order_id',p_order_id,'multi_line',true,'taxable',v_taxable,'gst',v_gst,'total',v_total
@@ -138,6 +155,37 @@ begin
 end;
 $$;
 
-revoke all on function public.dms_update_sales_order_multi_fifo(uuid,uuid,jsonb,date,text,numeric) from public,anon;
-grant execute on function public.dms_update_sales_order_multi_fifo(uuid,uuid,jsonb,date,text,numeric) to authenticated;
+alter table public.payments add column if not exists sales_order_id uuid references public.sales_orders(id) on delete set null;
+create index if not exists payments_sales_order_id_idx on public.payments(sales_order_id);
+
+create or replace function public.dms_record_sales_order_payment(
+  p_order_id uuid,p_amount numeric,p_payment_date date default current_date,
+  p_payment_mode text default 'Cash',p_reference_number text default null
+) returns uuid
+language plpgsql security definer set search_path=public
+as $
+declare v_order public.sales_orders%rowtype; v_payment_id uuid;
+begin
+  if auth.uid() is null then raise exception 'Authentication required'; end if;
+  if p_amount is null or p_amount<=0 then raise exception 'Payment amount must be positive'; end if;
+  if p_payment_mode not in ('Cash','UPI','Bank transfer','Cheque') then raise exception 'Invalid payment mode'; end if;
+  select * into v_order from public.sales_orders where id=p_order_id for update;
+  if not found then raise exception 'Sales order not found'; end if;
+  if round(coalesce(v_order.amount_paid,0),2)<round(p_amount,2) then
+    raise exception 'Payment amount exceeds the amount recorded as paid on this order.';
+  end if;
+  if exists(select 1 from public.payments where sales_order_id=p_order_id) then
+    raise exception 'A payment transaction is already linked to this order. Use the order edit payment flow for additional payments.';
+  end if;
+  insert into public.payments(payment_number,party_type,retailer_id,sales_order_id,amount,payment_mode,reference_number,payment_date,created_by)
+  values('PAY-'||to_char(clock_timestamp(),'YYYYMMDD-HH24MISSMS'),'retailer',v_order.retailer_id,p_order_id,p_amount,p_payment_mode,p_reference_number,coalesce(p_payment_date,current_date),auth.uid())
+  returning id into v_payment_id;
+  return v_payment_id;
+end;
+$;
+
+revoke all on function public.dms_update_sales_order_multi_fifo(uuid,uuid,jsonb,date,text,numeric,date,text,text) from public,anon;
+grant execute on function public.dms_update_sales_order_multi_fifo(uuid,uuid,jsonb,date,text,numeric,date,text,text) to authenticated;
+revoke all on function public.dms_record_sales_order_payment(uuid,numeric,date,text,text) from public,anon;
+grant execute on function public.dms_record_sales_order_payment(uuid,numeric,date,text,text) to authenticated;
 notify pgrst, 'reload schema';
