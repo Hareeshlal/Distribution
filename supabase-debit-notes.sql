@@ -37,3 +37,10 @@ create policy "Authenticated users can delete supplier debit notes"
   on public.supplier_debit_notes for delete to authenticated using (true);
 
 grant select, insert, update, delete on public.supplier_debit_notes to authenticated;
+
+-- Optional product and quantity details for each debit note.
+alter table public.supplier_debit_notes
+  add column if not exists product_id uuid references public.products(id) on delete set null,
+  add column if not exists product_name text,
+  add column if not exists quantity numeric(12,2) check (quantity is null or quantity > 0),
+  add column if not exists quantity_unit text;
