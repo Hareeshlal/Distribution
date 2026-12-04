@@ -46,4 +46,28 @@ using (public.dms_is_task_manager());
 
 grant select,insert,update,delete on public.action_tasks to authenticated;
 grant execute on function public.dms_is_task_manager() to authenticated;
+
+-- Permanently delete a task and its linked Action Tracker activity entries.
+-- Only users recognised as task managers may call this function.
+create or replace function public.dms_delete_action_task(p_task_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+ if not public.dms_is_task_manager() then
+  raise exception 'Only managers can delete Action Tracker tasks.';
+ end if;
+
+ delete from public.activity_logs
+ where action in ('task_created','task_completed','task_deleted')
+   and details->>'task_id' = p_task_id::text;
+
+ delete from public.action_tasks
+ where id = p_task_id;
+end;
+$$;
+
+grant execute on function public.dms_delete_action_task(uuid) to authenticated;
 notify pgrst, 'reload schema';
